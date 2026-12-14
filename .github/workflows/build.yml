@@ -24,10 +24,17 @@ jobs:
           PKG_VERSION: 0.1.18
         run: |
           mkdir -p dist
-          bash scripts/build.sh
+          set -o pipefail
+          bash scripts/build.sh 2>&1 | tee build.log
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: vllm-router-0.1.18-openeuler-22.03-sp4-aarch64
-          path: dist/*.tar.zst
-          if-no-files-found: error
+          path: |
+            dist/*.tar.zst
+            work/router/target/release/vllm-router
+            work/router/Cargo.lock
+            build.log
+          if-no-files-found: warn
+          retention-days: 14
