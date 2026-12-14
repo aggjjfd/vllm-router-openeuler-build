@@ -1,0 +1,33 @@
+name: build-vllm-router
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential cmake pkg-config libssl-dev libzmq3-dev protobuf-compiler \
+            python3-dev clang libclang-dev libonig-dev patchelf libarchive-tools \
+            curl ca-certificates git file findutils xz-utils zstd
+
+      - name: Build and package
+        env:
+          VLLM_ROUTER_COMMIT: 6c23542b6aff4200d652b7f2afd125ebeccfb80b
+          PKG_VERSION: 0.1.18
+        run: |
+          mkdir -p dist
+          bash scripts/build.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vllm-router-0.1.18-openeuler-22.03-sp4-aarch64
+          path: dist/*.tar.zst
+          if-no-files-found: error
