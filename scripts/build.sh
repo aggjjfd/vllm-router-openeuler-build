@@ -32,20 +32,21 @@ tar -xzf "${WORK}/router.tar.gz" -C "${WORK}/router" --strip-components=1
 echo "=== build vllm-router ==="
 cd "${WORK}/router"
 export CARGO_NET_GIT_FETCH_WITH_CLI=true
+export CARGO_TARGET_DIR="${WORK}/cargo-target"
 cargo build --release --locked --bin vllm-router -j"$(nproc)"
-"${WORK}/router/target/release/vllm-router" --version
+"${CARGO_TARGET_DIR}/release/vllm-router" --version
 
 echo "=== package ==="
 rm -rf "${OUT}" "${OUT_ROOT}/${OUT_NAME}.tar.zst"
 mkdir -p "${OUT}/src" "${OUT}/patches"
-install -m 0755 "${WORK}/router/target/release/vllm-router" "${OUT}/vllm-router"
+install -m 0755 "${CARGO_TARGET_DIR}/release/vllm-router" "${OUT}/vllm-router"
 cp -a "${WORK}/router/." "${OUT}/src/"
 rm -rf "${OUT}/src/.git" "${OUT}/src/target"
 cp "${REPO_ROOT}/packaging/run-vllm-router.sh" "${OUT}/run-vllm-router.sh"
 chmod 0755 "${OUT}/run-vllm-router.sh"
 cp "${REPO_ROOT}/packaging/vllm-router.env.example" "${OUT}/vllm-router.env.example"
 cp "${REPO_ROOT}/packaging/vllm-router.service" "${OUT}/a2-vllm-router.service"
-cp "${REPO_ROOT}/packaging/patches/." "${OUT}/patches/"
+cp "${REPO_ROOT}"/packaging/patches/*.patch "${OUT}/patches/"
 cp "${REPO_ROOT}/docs/deployment.md" "${OUT}/部署说明-${PKG_VERSION}.md"
 cp "${WORK}/router/LICENSE" "${OUT}/"
 
@@ -101,10 +102,11 @@ done
   bsdtar -xf "../gcc-toolset-12-libgcc-12.3.1-18.oe2203sp4.${TARGET_ARCH}.rpm"
 )
 OE_LIBDIR="${OE_LIB_ROOT}/extract/opt/openEuler/gcc-toolset-12/root/usr/lib64"
-if [ -f "${OUT}/libstdc++.so.6" ] || [ -f "${OUT}/libgcc_s.so.1" ]; then
-  cp -L "${OE_LIBDIR}/libstdc++.so.6" "${OUT}/libstdc++.so.6"
-  cp -L "${OE_LIBDIR}/libgcc_s.so.1" "${OUT}/libgcc_s.so.1"
-fi
+for lib in libstdc++.so.6 libgcc_s.so.1; do
+  if [ -f "${OUT}/${lib}" ]; then
+    cp -L "${OE_LIBDIR}/${lib}" "${OUT}/${lib}"
+  fi
+done
 
 echo "=== patch rpath to \$ORIGIN ==="
 while IFS= read -r f; do

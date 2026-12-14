@@ -7,6 +7,9 @@ jobs:
   build:
     runs-on: ubuntu-22.04-arm
     timeout-minutes: 120
+    env:
+      VLLM_ROUTER_COMMIT: 6c23542b6aff4200d652b7f2afd125ebeccfb80b
+      PKG_VERSION: 0.1.18
     steps:
       - uses: actions/checkout@v4
 
@@ -18,10 +21,15 @@ jobs:
             python3-dev clang libclang-dev libonig-dev patchelf libarchive-tools \
             curl ca-certificates git file findutils xz-utils zstd
 
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            work/cargo-target
+          key: cargo-ubuntu-2204-arm-vllm-router-${{ env.VLLM_ROUTER_COMMIT }}
+
       - name: Build and package
-        env:
-          VLLM_ROUTER_COMMIT: 6c23542b6aff4200d652b7f2afd125ebeccfb80b
-          PKG_VERSION: 0.1.18
         run: |
           mkdir -p dist
           set -o pipefail
@@ -33,7 +41,7 @@ jobs:
           name: vllm-router-0.1.18-openeuler-22.03-sp4-aarch64
           path: |
             dist/*.tar.zst
-            work/router/target/release/vllm-router
+            work/cargo-target/release/vllm-router
             work/router/Cargo.lock
             build.log
           if-no-files-found: warn
