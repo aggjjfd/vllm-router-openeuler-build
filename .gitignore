@@ -1,3 +1,6 @@
 /artifact/
 /dist/
 /work/
+/build.log
+__pycache__/
+*.pyc

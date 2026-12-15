@@ -1,0 +1,9 @@
+.git
+.github
+work
+dist
+artifact
+prefix_probe
+docs
+*.md
+*.log

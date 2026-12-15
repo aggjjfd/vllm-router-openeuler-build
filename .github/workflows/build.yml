@@ -1,4 +1,4 @@
-name: build-vllm-router-docker
+name: build-vllm-prefix-proxy-docker
 
 on:
   workflow_dispatch:
@@ -8,9 +8,12 @@ jobs:
     runs-on: ubuntu-22.04-arm
     timeout-minutes: 120
     env:
-      PKG_VERSION: 0.1.17
+      PKG_VERSION: 0.1.0
     steps:
       - uses: actions/checkout@v4
+
+      - name: Install zstd
+        run: sudo apt-get update && sudo apt-get install -y zstd
 
       - name: Build and package
         run: |
@@ -33,12 +36,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: vllm-router-0.1.17-docker-aarch64
+          name: vllm-prefix-proxy-0.1.0-docker-aarch64
           path: |
             dist/*.tar.zst
             dist/*.sha256
             build.log
             work/requirements.lock
-            work/vllm_router-0.1.17.tar.gz
           if-no-files-found: warn
           retention-days: 14

@@ -1,0 +1,26 @@
+name: vllm-prefix-proxy
+
+services:
+  proxy:
+    image: ${APP_IMAGE:-vllm-prefix-proxy:0.1.0}
+    user: "1501:1501"
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      PROXY_HOST: ${PROXY_HOST:-0.0.0.0}
+      PROXY_PORT: ${PROXY_PORT:-30120}
+      BACKEND_URL: ${BACKEND_URL:-http://127.0.0.1:8900}
+      PROBE_PATH: ${PROBE_PATH:-/plugins/a2_prefix_probe/probe}
+      PROBE_TIMEOUT_SECS: ${PROBE_TIMEOUT_SECS:-2}
+      COLD_PROMPT_MISS_TOKENS: ${COLD_PROMPT_MISS_TOKENS:-50000}
+      SHORT_PROMPT_TOKENS: ${SHORT_PROMPT_TOKENS:-4096}
+      AFFINITY_MIN_HIT_TOKENS: ${AFFINITY_MIN_HIT_TOKENS:-256}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"

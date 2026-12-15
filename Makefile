@@ -1,4 +1,4 @@
-PKG_VERSION ?= 0.1.17
+PKG_VERSION ?= 0.1.0
 
 .PHONY: release
 release:
