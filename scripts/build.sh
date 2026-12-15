@@ -93,6 +93,9 @@ class Handler(BaseHTTPRequestHandler):
         else:
             rank = self.headers.get("X-Data-Parallel-Rank")
             self._send(200, {"rank": rank})
+
+
+ThreadingHTTPServer(("127.0.0.1", 18901), Handler).serve_forever()
 PY
 cat > "${WORK}/smoke_check.py" <<'PY'
 import json
@@ -133,9 +136,17 @@ sleep 1
 docker run -d --name vllm-prefix-proxy-smoke --network host \
   -e PROXY_PORT=18920 \
   -e BACKEND_URL=http://127.0.0.1:18901 \
-  -e LOG_LEVEL=warning \
+  -e LOG_LEVEL=info \
   "${IMAGE}" >/dev/null
-python3 "${WORK}/smoke_check.py"
+if ! python3 "${WORK}/smoke_check.py"; then
+  echo "=== smoke container status ===" >&2
+  docker ps -a >&2 || true
+  echo "=== smoke container logs ===" >&2
+  docker logs vllm-prefix-proxy-smoke >&2 2>&1 || true
+  echo "=== smoke backend log ===" >&2
+  cat "${WORK}/smoke-backend.log" >&2 || true
+  exit 1
+fi
 docker logs vllm-prefix-proxy-smoke 2>&1 || true
 cleanup
 trap - EXIT
