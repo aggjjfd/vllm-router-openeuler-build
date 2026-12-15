@@ -1,4 +1,4 @@
-name: build-vllm-router
+name: build-vllm-router-docker
 
 on:
   workflow_dispatch:
@@ -8,26 +8,9 @@ jobs:
     runs-on: ubuntu-22.04-arm
     timeout-minutes: 120
     env:
-      VLLM_ROUTER_COMMIT: 6c23542b6aff4200d652b7f2afd125ebeccfb80b
-      PKG_VERSION: 0.1.18
+      PKG_VERSION: 0.1.17
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install build dependencies
-        run: |
-          sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            build-essential cmake pkg-config libssl-dev libzmq3-dev protobuf-compiler \
-            python3-dev clang libclang-dev libonig-dev patchelf libarchive-tools \
-            curl ca-certificates git file findutils xz-utils zstd
-
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            work/cargo-target
-          key: cargo-ubuntu-2204-arm-vllm-router-${{ env.VLLM_ROUTER_COMMIT }}
 
       - name: Build and package
         run: |
@@ -35,14 +18,27 @@ jobs:
           set -o pipefail
           bash scripts/build.sh 2>&1 | tee build.log
 
+      - name: Collect diagnostics
+        if: always()
+        run: |
+          {
+            echo "=== docker images ==="
+            docker images || true
+            echo "=== docker ps -a ==="
+            docker ps -a || true
+            echo "=== tail build.log ==="
+            tail -n 100 build.log || true
+          } >> build.log
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: vllm-router-0.1.18-openeuler-22.03-sp4-aarch64
+          name: vllm-router-0.1.17-docker-aarch64
           path: |
             dist/*.tar.zst
-            work/cargo-target/release/vllm-router
-            work/router/Cargo.lock
+            dist/*.sha256
             build.log
+            work/requirements.lock
+            work/vllm_router-0.1.17.tar.gz
           if-no-files-found: warn
           retention-days: 14

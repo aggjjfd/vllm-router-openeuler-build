@@ -1,145 +1,114 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VLLM_ROUTER_COMMIT="${VLLM_ROUTER_COMMIT:?VLLM_ROUTER_COMMIT is required}"
-PKG_VERSION="${PKG_VERSION:-0.1.18}"
+PKG_VERSION="${PKG_VERSION:-0.1.17}"
 TARGET_ARCH="aarch64"
+IMAGE="vllm-router:${PKG_VERSION}"
 REPO_ROOT="$(pwd)"
 WORK="${REPO_ROOT}/work"
-OUT_ROOT="${REPO_ROOT}/dist"
-OUT_NAME="vllm-router-${PKG_VERSION}-openeuler-22.03-sp4-${TARGET_ARCH}"
-OUT="${OUT_ROOT}/${OUT_NAME}"
+DIST="${REPO_ROOT}/dist"
+OUT_NAME="vllm-router-${PKG_VERSION}"
+OUT="${WORK}/${OUT_NAME}"
+ARCHIVE="${DIST}/${OUT_NAME}-docker-${TARGET_ARCH}.tar.zst"
 
-echo "=== toolchain ==="
-if ! command -v cargo >/dev/null 2>&1; then
-  curl -fsSL --retry 3 https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
-  # shellcheck disable=SC1091
-  source "$HOME/.cargo/env"
-fi
-cargo --version
-rustc --version
-cmake --version | head -1
-protoc --version
-
-mkdir -p "${WORK}"
-echo "=== fetch vllm-router ${VLLM_ROUTER_COMMIT} ==="
-rm -rf "${WORK}/router"
-mkdir -p "${WORK}/router"
-curl -fsSL --retry 3 -o "${WORK}/router.tar.gz" \
-  "https://codeload.github.com/vllm-project/router/tar.gz/${VLLM_ROUTER_COMMIT}"
-tar -xzf "${WORK}/router.tar.gz" -C "${WORK}/router" --strip-components=1
-
-echo "=== build vllm-router ==="
-cd "${WORK}/router"
-export CARGO_NET_GIT_FETCH_WITH_CLI=true
-export CARGO_TARGET_DIR="${WORK}/cargo-target"
-cargo build --release --locked --bin vllm-router -j"$(nproc)"
-"${CARGO_TARGET_DIR}/release/vllm-router" --version
-
-echo "=== package ==="
-rm -rf "${OUT}" "${OUT_ROOT}/${OUT_NAME}.tar.zst"
-mkdir -p "${OUT}/src" "${OUT}/patches"
-install -m 0755 "${CARGO_TARGET_DIR}/release/vllm-router" "${OUT}/vllm-router"
-cp -a "${WORK}/router/." "${OUT}/src/"
-rm -rf "${OUT}/src/.git" "${OUT}/src/target"
-cp "${REPO_ROOT}/packaging/run-vllm-router.sh" "${OUT}/run-vllm-router.sh"
-chmod 0755 "${OUT}/run-vllm-router.sh"
-cp "${REPO_ROOT}/packaging/vllm-router.env.example" "${OUT}/vllm-router.env.example"
-cp "${REPO_ROOT}/packaging/vllm-router.service" "${OUT}/a2-vllm-router.service"
-cp "${REPO_ROOT}"/packaging/patches/*.patch "${OUT}/patches/"
-cp "${REPO_ROOT}/docs/deployment.md" "${OUT}/部署说明-${PKG_VERSION}.md"
-cp "${WORK}/router/LICENSE" "${OUT}/"
-
-declare -A copied=()
-is_system_lib() {
-  case "$(basename "$1")" in
-    libc.so.*|libm.so.*|libdl.so.*|libpthread.so.*|librt.so.*|libresolv.so.*|libutil.so.*|libnss_*.so.*|ld-linux*.so.*|linux-vdso.so.*)
-      return 0 ;;
-    *)
-      return 1 ;;
-  esac
-}
-
-copy_deps() {
-  local f="$1"
-  while IFS= read -r line; do
-    local dep=""
-    if [[ "$line" == *"=>"* ]]; then
-      dep="${line#*=> }"
-    else
-      dep="${line}"
-    fi
-    dep="${dep%% (*}"
-    dep="${dep%% *}"
-    [[ "${dep}" == /* ]] || continue
-    [[ -f "${dep}" ]] || continue
-    if is_system_lib "${dep}"; then
-      continue
-    fi
-    local base
-    base="$(basename "${dep}")"
-    if [[ -n "${copied[${base}]:-}" ]]; then
-      continue
-    fi
-    copied["${base}"]=1
-    cp -L "${dep}" "${OUT}/${base}"
-    copy_deps "${dep}"
-  done < <(ldd "${f}" 2>/dev/null || true)
-}
-
-copy_deps "${OUT}/vllm-router"
-
-echo "=== swap in OpenEuler 22.03 SP4 gcc-toolset-12 C++ runtime ==="
-OE_LIB_ROOT="${WORK}/oe-libs"
-mkdir -p "${OE_LIB_ROOT}/extract"
-for pkg in gcc-toolset-12-libstdc++-12.3.1-18.oe2203sp4 gcc-toolset-12-libgcc-12.3.1-18.oe2203sp4; do
-  curl -fsSL --retry 3 -o "${OE_LIB_ROOT}/${pkg}.${TARGET_ARCH}.rpm" \
-    "https://repo.openeuler.org/openEuler-22.03-LTS-SP4/EPOL/main/${TARGET_ARCH}/Packages/${pkg}.${TARGET_ARCH}.rpm"
-done
-(
-  cd "${OE_LIB_ROOT}/extract"
-  bsdtar -xf "../gcc-toolset-12-libstdc++-12.3.1-18.oe2203sp4.${TARGET_ARCH}.rpm"
-  bsdtar -xf "../gcc-toolset-12-libgcc-12.3.1-18.oe2203sp4.${TARGET_ARCH}.rpm"
-)
-OE_LIBDIR="${OE_LIB_ROOT}/extract/opt/openEuler/gcc-toolset-12/root/usr/lib64"
-for lib in libstdc++.so.6 libgcc_s.so.1; do
-  if [ -f "${OUT}/${lib}" ]; then
-    cp -L "${OE_LIBDIR}/${lib}" "${OUT}/${lib}"
-  fi
-done
-
-echo "=== patch rpath to \$ORIGIN ==="
-while IFS= read -r f; do
-  if file -b "${f}" | grep -q '^ELF'; then
-    patchelf --set-rpath '$ORIGIN' --force-rpath "${f}"
-  fi
-done < <(find "${OUT}" -maxdepth 1 -type f)
-
-echo "=== verify runtime linkage ==="
-ldd "${OUT}/vllm-router"
-if ldd "${OUT}/vllm-router" | grep -q 'not found'; then
-  echo "unresolved shared library dependency" >&2
+if [ "$(uname -m)" != "${TARGET_ARCH}" ]; then
+  echo "ERROR: must build on ${TARGET_ARCH}, got $(uname -m)" >&2
   exit 1
 fi
-readelf -d "${OUT}/vllm-router" | grep -E 'RPATH|RUNPATH' || true
 
-echo "=== glibc symbol versions in bundle ==="
-for f in "${OUT}/vllm-router" "${OUT}"/*.so*; do
-  [ -f "${f}" ] || continue
-  case "$(basename "${f}")" in
-    libc.so.*|libm.so.*|ld-linux*) continue ;;
-  esac
-  maxver="$(objdump -T "${f}" 2>/dev/null | grep -o 'GLIBC_[0-9][0-9.]*' | sort -Vu | tail -n1 || true)"
-  printf '%-55s %s\n' "$(basename "${f}")" "${maxver:-none}"
-  if [ -n "${maxver}" ] && [ "$(printf '%s\n' GLIBC_2.34 "${maxver}" | sort -V | tail -n1)" != "GLIBC_2.34" ]; then
-    echo "ERROR: $(basename "${f}") requires ${maxver} > OpenEuler 22.03 SP4 glibc 2.34" >&2
+echo "=== environment ==="
+docker version
+df -h
+mkdir -p "${WORK}" "${DIST}"
+rm -rf "${OUT}" "${ARCHIVE}" "${ARCHIVE}.sha256"
+
+echo "=== build image ${IMAGE} ==="
+docker build \
+  --build-arg "VLLM_ROUTER_VERSION=${PKG_VERSION}" \
+  -t "${IMAGE}" \
+  -f Dockerfile \
+  .
+
+echo "=== smoke check imports ==="
+docker run --rm --entrypoint python "${IMAGE}" \
+  -c "import vllm_router, vllm_router_rs; print('vllm-router', vllm_router.__version__)"
+docker run --rm --entrypoint vllm-router "${IMAGE}" --help >/dev/null
+
+echo "=== smoke check entrypoint and health ==="
+SMOKE_DIR="${WORK}/smoke-worker"
+rm -rf "${SMOKE_DIR}"
+mkdir -p "${SMOKE_DIR}"
+: > "${SMOKE_DIR}/health"
+python3 -m http.server 18900 --bind 127.0.0.1 --directory "${SMOKE_DIR}" \
+  > "${WORK}/smoke-worker.log" 2>&1 &
+SMOKE_PID=$!
+cleanup() {
+  kill "${SMOKE_PID}" 2>/dev/null || true
+  docker rm -f vllm-router-smoke >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+sleep 1
+docker run -d --name vllm-router-smoke --network host \
+  -e ROUTER_WORKERS=http://127.0.0.1:18900 \
+  -e ROUTER_PORT=30120 \
+  -e PROMETHEUS_PORT=29000 \
+  -e INTRA_NODE_DATA_PARALLEL_SIZE=8 \
+  -e WORKER_STARTUP_TIMEOUT_SECS=15 \
+  "${IMAGE}" >/dev/null
+healthy=0
+for _ in $(seq 1 30); do
+  if curl -fsS http://127.0.0.1:30120/health >/dev/null 2>&1; then
+    healthy=1
+    break
+  fi
+  sleep 1
+done
+docker logs vllm-router-smoke 2>&1 || true
+if [ "${healthy}" != "1" ]; then
+  echo "ERROR: smoke health check failed" >&2
+  exit 1
+fi
+cleanup
+trap - EXIT
+
+echo "=== fetch source ==="
+curl -fsSL --retry 3 -o "${WORK}/vllm_router-${PKG_VERSION}.tar.gz" \
+  "https://files.pythonhosted.org/packages/source/v/vllm-router/vllm_router-${PKG_VERSION}.tar.gz"
+
+echo "=== package ==="
+mkdir -p "${OUT}/images" "${OUT}/src" "${OUT}/patches"
+tar -xzf "${WORK}/vllm_router-${PKG_VERSION}.tar.gz" -C "${OUT}/src" --strip-components=1
+install -m 0644 Dockerfile "${OUT}/src/Dockerfile"
+mkdir -p "${OUT}/src/packaging"
+install -m 0755 packaging/run-vllm-router.sh "${OUT}/src/packaging/run-vllm-router.sh"
+cp packaging/docker-compose.yml "${OUT}/docker-compose.yml"
+cp packaging/vllm-router.env.example "${OUT}/.env.example"
+cp docs/deployment.md "${OUT}/部署说明-${PKG_VERSION}.md"
+cp packaging/patches/*.patch "${OUT}/patches/"
+docker run --rm --entrypoint python "${IMAGE}" -m pip freeze > "${OUT}/requirements.lock"
+
+echo "=== save image ==="
+docker save -o "${OUT}/images/vllm-router_${PKG_VERSION}_linux_arm64.tar" "${IMAGE}"
+docker image inspect --format '{{.Id}}' "${IMAGE}" > "${OUT}/images/image-id.txt"
+sha256sum "${OUT}/images/vllm-router_${PKG_VERSION}_linux_arm64.tar" \
+  > "${OUT}/images/vllm-router_${PKG_VERSION}_linux_arm64.tar.sha256"
+
+echo "=== verify package contents ==="
+if tar -C "${WORK}" -cf - "${OUT_NAME}" | tar -tf - | grep -E '(^|/)\.env$|(^|/)data(/|$)'; then
+  echo "ERROR: package must not contain .env or data/" >&2
+  exit 1
+fi
+for required in docker-compose.yml .env.example "部署说明-${PKG_VERSION}.md" \
+  "images/vllm-router_${PKG_VERSION}_linux_arm64.tar" \
+  "patches/serve-enable-scale-out.patch" requirements.lock src/Cargo.toml; do
+  if [ ! -e "${OUT}/${required}" ]; then
+    echo "ERROR: package missing ${required}" >&2
     exit 1
   fi
 done
 
-echo "=== smoke run ==="
-(cd "${OUT}" && env -u LD_LIBRARY_PATH ./vllm-router --version)
-
 echo "=== archive ==="
-tar -C "${OUT_ROOT}" -cf - "${OUT_NAME}" | zstd -T0 -o "${OUT_ROOT}/${OUT_NAME}.tar.zst"
-ls -lh "${OUT_ROOT}/${OUT_NAME}.tar.zst"
+tar -C "${WORK}" -cf - "${OUT_NAME}" | zstd -T0 -o "${ARCHIVE}"
+sha256sum "${ARCHIVE}" > "${ARCHIVE}.sha256"
+ls -lh "${ARCHIVE}"
+cat "${ARCHIVE}.sha256"
