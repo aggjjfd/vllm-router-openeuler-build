@@ -178,8 +178,11 @@ fi
 echo "=== save image ==="
 docker save -o "${OUT}/images/vllm-prefix-proxy_${PKG_VERSION}_linux_arm64.tar" "${IMAGE}"
 docker image inspect --format '{{.Id}}' "${IMAGE}" > "${OUT}/images/image-id.txt"
-sha256sum "${OUT}/images/vllm-prefix-proxy_${PKG_VERSION}_linux_arm64.tar" \
-  > "${OUT}/images/vllm-prefix-proxy_${PKG_VERSION}_linux_arm64.tar.sha256"
+(
+  cd "${OUT}/images"
+  sha256sum "vllm-prefix-proxy_${PKG_VERSION}_linux_arm64.tar" \
+    > "vllm-prefix-proxy_${PKG_VERSION}_linux_arm64.tar.sha256"
+)
 
 echo "=== verify package contents ==="
 if tar -C "${WORK}" -cf - "${OUT_NAME}" | tar -tf - | grep -E '(^|/)\.env$|(^|/)data(/|$)'; then
@@ -204,6 +207,9 @@ done
 
 echo "=== archive ==="
 tar -C "${WORK}" -cf - "${OUT_NAME}" | zstd -T0 -o "${ARCHIVE}"
-sha256sum "${ARCHIVE}" > "${ARCHIVE}.sha256"
+(
+  cd "${DIST}"
+  sha256sum "${OUT_NAME}.tar.zst" > "${OUT_NAME}.tar.zst.sha256"
+)
 ls -lh "${ARCHIVE}"
 cat "${ARCHIVE}.sha256"
